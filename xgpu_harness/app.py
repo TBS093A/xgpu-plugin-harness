@@ -57,7 +57,7 @@ def build_default_service() -> HarnessService:
     return HarnessService(catalog=catalog, infra=infra, admission=admission)
 
 
-def create_app(
+def create_app(  # noqa: C901, PLR0915
     service: HarnessService | None = None,
     *,
     delegation_secret: str | None = None,
@@ -119,7 +119,7 @@ def create_app(
         return manifest
 
     @app.post("/operations/execute")
-    def execute_operation(
+    def execute_operation(  # noqa: C901, PLR0911
         req: OperationExecuteIn,
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
