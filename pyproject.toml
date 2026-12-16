@@ -18,6 +18,7 @@ dev = [
     "pytest>=8.0.0",
     "httpx>=0.27.0",
     "ruff>=0.8.0",
+    "pytest-cov>=5.0.0",
 ]
 
 [tool.ruff]
@@ -25,8 +26,19 @@ line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP"]
+# C901 and PLR0911/12/15: size and complexity of functions (cyclomatic complexity > 10, > 6 returns,
+# > 12 branches, > 50 statements). Functions over the limits when these rules landed carry a
+# `# noqa: <code>` on their `def` line: that is the baseline. New code stays under the limits;
+# split a function rather than adding a noqa, and drop its noqa when you do.
+select = ["E", "F", "I", "UP", "C901", "PLR0911", "PLR0912", "PLR0915"]
 ignore = ["E501"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+# A test reads top to bottom as one scenario: the limits apply to the plugin's code.
+"tests/**" = ["C901", "PLR0911", "PLR0912", "PLR0915"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
