@@ -7,3 +7,11 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+
+# CI outputs (ci-gate.py writes gate-results.json next to it on every run)
+gate-results.json
+.coverage
+coverage.xml
+
+# Claude Code: personal settings stay local, the shared ones in .claude/ are committed
+.claude/settings.local.json

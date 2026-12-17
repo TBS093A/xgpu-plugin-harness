@@ -3,9 +3,11 @@
 Ships:
 - ``EngineCatalog``: trusted registry validating capabilities & target compatibility BEFORE execution.
 - ``FakeRuntimeEngineAdapter``: zero-LLM deterministic test adapter.
-- ``OpenClawRuntimeAdapter``: concrete adapter #1 supporting pause, checkpoint, export & tools.
-- ``MinimalWorkerRuntimeAdapter``: concrete adapter #2 supporting core lifecycle only (explicitly
-  rejecting unsupported pause/export BEFORE execution with zero side effects).
+- ``OpenClawRuntimeAdapter``: SIMULATED adapter #1 (lifecycle kept in memory, placeholder artifact
+  ref) modelling an engine with pause, checkpoint, export & tools.
+- ``MinimalWorkerRuntimeAdapter``: SIMULATED adapter #2 modelling an engine with the core lifecycle
+  only (explicitly rejecting unsupported pause/export BEFORE execution with zero side effects).
+- ``SubprocessRuntimeEngineAdapter``: real out-of-process adapter (an OS process per deployment).
 """
 
 from __future__ import annotations
@@ -120,7 +122,10 @@ class FakeRuntimeEngineAdapter(_BaseDeterministicAdapter):
 
 
 class OpenClawRuntimeAdapter(_BaseDeterministicAdapter):
-    """Concrete Adapter #1: full-featured bot harness supporting pause, checkpoint, export & tools (HAR10)."""
+    """Simulated adapter #1: an OpenClaw-compatible engine with pause, checkpoint, export & tools (HAR10).
+
+    Runs nothing yet: the lifecycle is kept in memory and the artifact ref is a placeholder.
+    """
 
     def __init__(self) -> None:
         super().__init__(
@@ -159,7 +164,10 @@ class OpenClawRuntimeAdapter(_BaseDeterministicAdapter):
 
 
 class MinimalWorkerRuntimeAdapter(_BaseDeterministicAdapter):
-    """Concrete Adapter #2: minimal stateless worker harness (intentionally omits pause & export, HAR10)."""
+    """Simulated adapter #2: a minimal stateless worker (intentionally omits pause & export, HAR10).
+
+    Runs nothing yet: the lifecycle is kept in memory and the artifact ref is a placeholder.
+    """
 
     def __init__(self) -> None:
         super().__init__(
