@@ -31,8 +31,8 @@ class GovernanceDeniedError(PermissionError):
 @dataclass
 class GovernancePolicy:
     policy_version: str = "v1"
-    allowed_providers: tuple[str, ...] = ("openai", "anthropic", "local-vllm")
-    allowed_models: tuple[str, ...] = ("gpt-4o-mini", "claude-3-5-sonnet", "qwen2.5-7b")
+    allowed_providers: tuple[str, ...] = ("xgpu-core", "openai", "anthropic", "local-vllm")
+    allowed_models: tuple[str, ...] = ("gpt-4o-mini", "claude-3-5-sonnet", "qwen2.5-7b", "qwen2.5-1.5b-gguf")
     allowed_tools: tuple[str, ...] = ("repo.read", "logs.query")
     approval_required_tools: tuple[str, ...] = ("infra.apply", "deploy.restart")
     max_tokens: int = 100_000

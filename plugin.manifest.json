@@ -2,7 +2,7 @@
   "schema_version": "1",
   "id": "xgpu-harness",
   "name": "XGPU Harness Plugin",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "kind": "integration",
   "core_api_range": ">=2.1.0,<3.0.0",
   "tool_namespace": "harness",
@@ -32,6 +32,18 @@
       "version": "1.0.0",
       "description": "Deploy or switch runtime engine for a versioned BotRevision on an authorized target.",
       "required_scopes": ["harness:deploy"]
+    },
+    {
+      "name": "harness.rag.query",
+      "version": "1.0.0",
+      "description": "Query project-scoped Harness Knowledge Bases (RAG) for grounded context snippets.",
+      "required_scopes": ["harness:read"]
+    },
+    {
+      "name": "harness.llm.route",
+      "version": "1.0.0",
+      "description": "Route governed LLM completions to XGPU Core Model Registry endpoints with HAR04 cache & FinOps tracking.",
+      "required_scopes": ["harness:deploy"]
     }
   ],
   "operations": [
@@ -55,6 +67,29 @@
         "type": "object",
         "required": ["engine_id"],
         "properties": {"engine_id": {"type": "string"}}
+      }
+    },
+    {
+      "name": "harness.define_bot",
+      "summary": "Create or version a BotRevision bound to a Core Model Registry LLM and swappable runtime engine",
+      "mode": "sync",
+      "mutating": true,
+      "idempotent": true,
+      "required_scopes": ["harness:deploy"],
+      "input_schema": {
+        "type": "object",
+        "required": ["bot_id", "project_id", "name", "model"],
+        "properties": {
+          "bot_id": {"type": "string"},
+          "project_id": {"type": "integer"},
+          "name": {"type": "string"},
+          "provider": {"type": "string", "default": "xgpu-core"},
+          "model": {"type": "string"},
+          "model_revision": {"type": "string", "default": "latest"},
+          "engine_id": {"type": "string", "default": "minimal-worker-v1"},
+          "target_site": {"type": "string", "default": "local-lab"},
+          "target_kind": {"type": "string", "default": "vm"}
+        }
       }
     },
     {
@@ -118,8 +153,11 @@
       "required_scopes": ["harness:read"],
       "input_schema": {
         "type": "object",
-        "required": ["session_id"],
-        "properties": {"session_id": {"type": "string"}}
+        "required": ["session_id", "project_id"],
+        "properties": {
+          "session_id": {"type": "string"},
+          "project_id": {"type": "integer"}
+        }
       }
     },
     {
@@ -156,6 +194,196 @@
           "project_id": {"type": "integer"}
         }
       }
+    },
+    {
+      "name": "harness.create_mission",
+      "summary": "Create a distributed multi-agent swarm mission powered by a Core Model Registry LLM on xgpu-infra hosts",
+      "mode": "sync",
+      "mutating": true,
+      "idempotent": false,
+      "required_scopes": ["harness:deploy"],
+      "input_schema": {
+        "type": "object",
+        "required": ["project_id", "title", "objective", "model", "target_site"],
+        "properties": {
+          "project_id": {"type": "integer"},
+          "title": {"type": "string"},
+          "objective": {"type": "string"},
+          "model": {"type": "string", "description": "Core Model Registry LLM or Serving endpoint name"},
+          "target_site": {"type": "string", "description": "xgpu-infra site with consumer=harness hosts"},
+          "target_kind": {"type": "string", "default": "vm"},
+          "kb_id": {"type": "string", "description": "Optional Knowledge Base ID for RAG grounding"},
+          "tasks": {"type": "array", "description": "Optional explicit list of {role, prompt} sub-tasks"},
+          "max_cost_usd": {"type": "number", "default": 5.0},
+          "max_parallel_agents": {"type": "integer", "default": 4}
+        }
+      }
+    },
+    {
+      "name": "harness.dispatch_mission",
+      "summary": "Dispatch a planned mission across verified consumer=harness infrastructure hosts",
+      "mode": "sync",
+      "mutating": true,
+      "idempotent": true,
+      "required_scopes": ["harness:deploy"],
+      "input_schema": {
+        "type": "object",
+        "required": ["project_id", "mission_id"],
+        "properties": {
+          "project_id": {"type": "integer"},
+          "mission_id": {"type": "string"}
+        }
+      }
+    },
+    {
+      "name": "harness.list_missions",
+      "summary": "List multi-agent swarm missions for a project",
+      "mode": "sync",
+      "mutating": false,
+      "idempotent": true,
+      "required_scopes": ["harness:read"],
+      "input_schema": {
+        "type": "object",
+        "required": ["project_id"],
+        "properties": {"project_id": {"type": "integer"}}
+      }
+    },
+    {
+      "name": "harness.inspect_mission",
+      "summary": "Inspect per-agent task outputs, host assignments, RAG sources, and synthesis of a mission",
+      "mode": "sync",
+      "mutating": false,
+      "idempotent": true,
+      "required_scopes": ["harness:read"],
+      "input_schema": {
+        "type": "object",
+        "required": ["project_id", "mission_id"],
+        "properties": {
+          "project_id": {"type": "integer"},
+          "mission_id": {"type": "string"}
+        }
+      }
+    },
+    {
+      "name": "harness.cancel_mission",
+      "summary": "Cancel a mission and halt pending sub-tasks",
+      "mode": "sync",
+      "mutating": true,
+      "idempotent": true,
+      "required_scopes": ["harness:stop"],
+      "input_schema": {
+        "type": "object",
+        "required": ["project_id", "mission_id"],
+        "properties": {
+          "project_id": {"type": "integer"},
+          "mission_id": {"type": "string"}
+        }
+      }
+    },
+    {
+      "name": "harness.kb_create",
+      "summary": "Create a project-scoped RAG Knowledge Base",
+      "mode": "sync",
+      "mutating": true,
+      "idempotent": false,
+      "required_scopes": ["harness:deploy"],
+      "input_schema": {
+        "type": "object",
+        "required": ["project_id", "name"],
+        "properties": {
+          "project_id": {"type": "integer"},
+          "name": {"type": "string"},
+          "kb_id": {"type": "string"},
+          "description": {"type": "string"},
+          "chunk_size": {"type": "integer", "default": 600},
+          "chunk_overlap": {"type": "integer", "default": 80}
+        }
+      }
+    },
+    {
+      "name": "harness.kb_list",
+      "summary": "List RAG Knowledge Bases for a project",
+      "mode": "sync",
+      "mutating": false,
+      "idempotent": true,
+      "required_scopes": ["harness:read"],
+      "input_schema": {
+        "type": "object",
+        "required": ["project_id"],
+        "properties": {"project_id": {"type": "integer"}}
+      }
+    },
+    {
+      "name": "harness.kb_ingest",
+      "summary": "Chunk and index a document into a Knowledge Base",
+      "mode": "sync",
+      "mutating": true,
+      "idempotent": true,
+      "required_scopes": ["harness:deploy"],
+      "input_schema": {
+        "type": "object",
+        "required": ["project_id", "kb_id", "title", "content"],
+        "properties": {
+          "project_id": {"type": "integer"},
+          "kb_id": {"type": "string"},
+          "doc_id": {"type": "string"},
+          "title": {"type": "string"},
+          "content": {"type": "string"},
+          "metadata": {"type": "object"}
+        }
+      }
+    },
+    {
+      "name": "harness.kb_query",
+      "summary": "Retrieve top-K grounded snippets from project Knowledge Bases",
+      "mode": "sync",
+      "mutating": false,
+      "idempotent": true,
+      "required_scopes": ["harness:read"],
+      "input_schema": {
+        "type": "object",
+        "required": ["project_id", "query"],
+        "properties": {
+          "project_id": {"type": "integer"},
+          "kb_id": {"type": "string"},
+          "query": {"type": "string"},
+          "top_k": {"type": "integer", "default": 5}
+        }
+      }
+    },
+    {
+      "name": "harness.llm_route",
+      "summary": "Route a governed completion to a Core Model Registry LLM with HAR04 cache and FinOps ledger tracking",
+      "mode": "sync",
+      "mutating": false,
+      "idempotent": true,
+      "required_scopes": ["harness:deploy"],
+      "input_schema": {
+        "type": "object",
+        "required": ["project_id", "model", "messages"],
+        "properties": {
+          "project_id": {"type": "integer"},
+          "model": {"type": "string"},
+          "messages": {"type": "array"},
+          "consumer": {"type": "string", "default": "harness"},
+          "temperature": {"type": "number", "default": 0.2},
+          "max_tokens": {"type": "integer", "default": 512},
+          "use_cache": {"type": "boolean", "default": true}
+        }
+      }
+    },
+    {
+      "name": "harness.finops_summary",
+      "summary": "LLM Hosting FinOps report: token usage, cost, HAR04 cache hit-rate savings, breakdown by model and consumer",
+      "mode": "sync",
+      "mutating": false,
+      "idempotent": true,
+      "required_scopes": ["harness:read"],
+      "input_schema": {
+        "type": "object",
+        "required": ["project_id"],
+        "properties": {"project_id": {"type": "integer"}}
+      }
     }
   ],
   "ui": {
@@ -163,13 +391,58 @@
     "icon": "fa-robot",
     "sections": [
       {
-        "label": "Harness bots",
+        "label": "Harness Agents",
         "pages": [
+          {
+            "id": "missions",
+            "label": "Missions & Swarm",
+            "icon": "fa-diagram-project",
+            "lead": "Dispatch large objectives across parallel AI agents running Core Model Registry LLMs on xgpu-infra hosts.",
+            "layout": [
+              {
+                "type": "grid",
+                "props": {"columns": 3},
+                "children": [
+                  {"type": "stat", "props": {"operation": "harness.list_missions", "input": {"project_id": "{{project_id}}"}, "path": "items.length", "label": "Missions", "hint": "durable swarm jobs"}},
+                  {"type": "stat", "props": {"operation": "harness.kb_list", "input": {"project_id": "{{project_id}}"}, "path": "items.length", "label": "Knowledge Bases", "hint": "RAG indices"}},
+                  {"type": "stat", "props": {"operation": "harness.finops_summary", "input": {"project_id": "{{project_id}}"}, "path": "cache_hit_rate_pct", "label": "Cache Hit %", "hint": "HAR04 savings"}}
+                ]
+              },
+              {
+                "type": "operation_table",
+                "props": {
+                  "title": "Swarm Missions",
+                  "operation": "harness.list_missions",
+                  "input": {"project_id": "{{project_id}}"},
+                  "items": "items",
+                  "row_key": "mission_id",
+                  "columns": [
+                    {"key": "title"},
+                    {"key": "model", "label": "Core LLM", "format": "code"},
+                    {"key": "target_site", "label": "Infra Site"},
+                    {"key": "status", "format": "badge"},
+                    {"key": "tasks_completed", "label": "Done", "format": "number"},
+                    {"key": "tasks_total", "label": "Total", "format": "number"},
+                    {"key": "cost_usd", "label": "Cost ($)", "format": "number"}
+                  ],
+                  "actions": [
+                    {"operation": "harness.create_mission", "label": "New Mission", "icon": "fa-plus", "form": true, "input": {"project_id": "{{project_id}}"}}
+                  ],
+                  "row_actions": [
+                    {"operation": "harness.dispatch_mission", "label": "Dispatch Swarm", "input": {"project_id": "{{project_id}}", "mission_id": "{{row.mission_id}}"}},
+                    {"operation": "harness.inspect_mission", "label": "Inspect", "input": {"project_id": "{{project_id}}", "mission_id": "{{row.mission_id}}"}},
+                    {"operation": "harness.cancel_mission", "label": "Cancel", "input": {"project_id": "{{project_id}}", "mission_id": "{{row.mission_id}}"}}
+                  ],
+                  "empty": "No multi-agent missions yet. Create one to dispatch agents onto xgpu-infra."
+                }
+              }
+            ]
+          },
           {
             "id": "bots",
             "label": "Bots",
             "icon": "fa-robot",
-            "lead": "Agent bots of a project: their model, engine and target site. Plan a deployment before you run it.",
+            "lead": "Versioned agent bots of a project: Core LLM model, runtime engine, and target infra site.",
             "layout": [
               {
                 "type": "grid",
@@ -196,6 +469,7 @@
                     {"key": "revision", "format": "number"}
                   ],
                   "actions": [
+                    {"operation": "harness.define_bot", "label": "Define Bot", "icon": "fa-plus", "form": true, "input": {"project_id": "{{project_id}}"}},
                     {"operation": "harness.stop_bot", "label": "Stop deployment", "icon": "fa-stop", "form": true}
                   ],
                   "row_actions": [
@@ -225,6 +499,91 @@
             ]
           },
           {
+            "id": "rag",
+            "label": "Knowledge Bases (RAG)",
+            "icon": "fa-book-open",
+            "lead": "Project-scoped Knowledge Bases shared across Harness agents and Artex security workflows via PLG03.",
+            "layout": [
+              {
+                "type": "operation_table",
+                "props": {
+                  "title": "Knowledge Bases",
+                  "operation": "harness.kb_list",
+                  "input": {"project_id": "{{project_id}}"},
+                  "items": "items",
+                  "row_key": "kb_id",
+                  "columns": [
+                    {"key": "name"},
+                    {"key": "kb_id", "label": "ID", "format": "code"},
+                    {"key": "doc_count", "label": "Docs", "format": "number"},
+                    {"key": "chunk_count", "label": "Chunks", "format": "number"},
+                    {"key": "description"}
+                  ],
+                  "actions": [
+                    {"operation": "harness.kb_create", "label": "New Knowledge Base", "icon": "fa-plus", "form": true, "input": {"project_id": "{{project_id}}"}}
+                  ],
+                  "row_actions": [
+                    {"operation": "harness.kb_ingest", "label": "Ingest Doc", "form": true, "input": {"project_id": "{{project_id}}", "kb_id": "{{row.kb_id}}"}}
+                  ],
+                  "empty": "No Knowledge Bases created yet."
+                }
+              },
+              {"type": "operation_form", "props": {"operation": "harness.kb_query", "title": "Query Knowledge Bases", "submit_label": "SEARCH RAG", "initial": {"project_id": "{{project_id}}"}}}
+            ]
+          },
+          {
+            "id": "finops",
+            "label": "LLM FinOps",
+            "icon": "fa-coins",
+            "lead": "Token spend, HAR04 cache savings, and per-model / per-consumer LLM hosting attribution.",
+            "layout": [
+              {
+                "type": "grid",
+                "props": {"columns": 3},
+                "children": [
+                  {"type": "stat", "props": {"operation": "harness.finops_summary", "input": {"project_id": "{{project_id}}"}, "path": "total_requests", "label": "Requests", "hint": "governed LLM calls"}},
+                  {"type": "stat", "props": {"operation": "harness.finops_summary", "input": {"project_id": "{{project_id}}"}, "path": "total_cost_usd", "label": "Total Cost ($)", "hint": "estimated self-hosted"}},
+                  {"type": "stat", "props": {"operation": "harness.finops_summary", "input": {"project_id": "{{project_id}}"}, "path": "cache_savings_usd", "label": "Cache Savings ($)", "hint": "avoided compute"}}
+                ]
+              },
+              {
+                "type": "operation_table",
+                "props": {
+                  "title": "Cost by Core LLM Model",
+                  "operation": "harness.finops_summary",
+                  "input": {"project_id": "{{project_id}}"},
+                  "items": "by_model",
+                  "row_key": "model",
+                  "columns": [
+                    {"key": "model", "format": "code"},
+                    {"key": "requests", "format": "number"},
+                    {"key": "total_tokens", "label": "Tokens", "format": "number"},
+                    {"key": "cost_usd", "label": "Cost ($)", "format": "number"},
+                    {"key": "cache_savings_usd", "label": "Saved ($)", "format": "number"}
+                  ],
+                  "empty": "No LLM routing telemetry recorded yet."
+                }
+              },
+              {
+                "type": "operation_table",
+                "props": {
+                  "title": "Cost by Consumer (Harness Missions / Artex / Bots)",
+                  "operation": "harness.finops_summary",
+                  "input": {"project_id": "{{project_id}}"},
+                  "items": "by_consumer",
+                  "row_key": "consumer",
+                  "columns": [
+                    {"key": "consumer", "format": "code"},
+                    {"key": "requests", "format": "number"},
+                    {"key": "total_tokens", "label": "Tokens", "format": "number"},
+                    {"key": "cost_usd", "label": "Cost ($)", "format": "number"}
+                  ],
+                  "empty": "No consumer usage recorded yet."
+                }
+              }
+            ]
+          },
+          {
             "id": "engines",
             "label": "Engines",
             "icon": "fa-gears",
@@ -249,7 +608,7 @@
                   "empty": "No engines approved yet."
                 }
               },
-              {"type": "operation_form", "props": {"operation": "harness.inspect_session", "title": "Inspect a bot session", "submit_label": "INSPECT"}}
+              {"type": "operation_form", "props": {"operation": "harness.inspect_session", "title": "Inspect a bot session", "submit_label": "INSPECT", "initial": {"project_id": "{{project_id}}"}}}
             ]
           }
         ]
@@ -261,7 +620,7 @@
       "resource": "bot_definitions",
       "owner": "plugin_db",
       "sync_via": "internal",
-      "notes": "xgpu-harness owns BotDefinition, BotRevision, BotDeployment, and BotSession state (ADR A05)."
+      "notes": "xgpu-harness owns BotDefinition, BotRevision, BotDeployment, BotSession, Missions, KnowledgeBases, and LLM FinOps ledger (ADR A05)."
     }
   ]
 }
