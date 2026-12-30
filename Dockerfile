@@ -1,6 +1,6 @@
 # xgpu-plugin-harness: the out-of-process plugin service the xgpu backend calls (base_url :8000).
 # Needs XGPU_DELEGATION_SECRET (the backend's).
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 LABEL org.opencontainers.image.source="https://github.com/TBS093A/xgpu-plugin-harness" \
       org.opencontainers.image.description="xgpu harness plugin service"
