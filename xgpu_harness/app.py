@@ -175,7 +175,7 @@ def _build_operation_handlers(
             "stop_bot",
             svc.stop_bot(deployment_id=str(inp["deployment_id"]), project_id=int(inp["project_id"])).to_dict(),
         ),
-        # --- Multi-Agent Swarm Missions ---
+        # --- Multi-Agent Swarm Missions (Per-Mission RAG + Scion + Async + Repair) ---
         "harness.create_mission": lambda inp: _ok(
             "create_mission",
             missions.create_mission(
@@ -189,11 +189,32 @@ def _build_operation_handlers(
                 tasks=list(inp.get("tasks") or []) or None,
                 max_cost_usd=float(inp.get("max_cost_usd", 5.0)),
                 max_parallel_agents=int(inp.get("max_parallel_agents", 4)),
+                fast_model=str(inp.get("fast_model") or ""),
+                reasoning_model=str(inp.get("reasoning_model") or ""),
+                seed_files=dict(inp.get("seed_files") or {}) or None,
+                max_repair_rounds=int(inp.get("max_repair_rounds", 1)),
+                isolated_workspace=bool(inp.get("isolated_workspace", True)),
             ),
         ),
         "harness.dispatch_mission": lambda inp: _ok(
             "dispatch_mission",
-            missions.dispatch_mission(project_id=int(inp["project_id"]), mission_id=str(inp["mission_id"])),
+            missions.dispatch_mission(
+                project_id=int(inp["project_id"]),
+                mission_id=str(inp["mission_id"]),
+                background=bool(inp.get("background", False)),
+            ),
+        ),
+        "harness.pause_mission": lambda inp: _ok(
+            "pause_mission",
+            missions.pause_mission(project_id=int(inp["project_id"]), mission_id=str(inp["mission_id"])),
+        ),
+        "harness.resume_mission": lambda inp: _ok(
+            "resume_mission",
+            missions.resume_mission(
+                project_id=int(inp["project_id"]),
+                mission_id=str(inp["mission_id"]),
+                background=bool(inp.get("background", False)),
+            ),
         ),
         "harness.list_missions": lambda inp: _ok(
             "list_missions",
@@ -206,6 +227,23 @@ def _build_operation_handlers(
         "harness.cancel_mission": lambda inp: _ok(
             "cancel_mission",
             missions.cancel_mission(project_id=int(inp["project_id"]), mission_id=str(inp["mission_id"])),
+        ),
+        "harness.mission_rag_query": lambda inp: _ok(
+            "mission_rag_query",
+            missions.query_mission_rag(
+                project_id=int(inp["project_id"]),
+                mission_id=str(inp["mission_id"]),
+                query=str(inp["query"]),
+                top_k=int(inp.get("top_k", 5)),
+            ),
+        ),
+        "harness.mission_export_patch": lambda inp: _ok(
+            "mission_export_patch",
+            missions.export_mission_patch(project_id=int(inp["project_id"]), mission_id=str(inp["mission_id"])),
+        ),
+        "harness.archive_mission": lambda inp: _ok(
+            "archive_mission",
+            missions.archive_mission(project_id=int(inp["project_id"]), mission_id=str(inp["mission_id"])),
         ),
         # --- Built-in RAG / Knowledge Bases ---
         "harness.kb_create": lambda inp: _ok(
@@ -255,6 +293,9 @@ def _build_operation_handlers(
                 temperature=float(inp.get("temperature", 0.2)),
                 max_tokens=int(inp.get("max_tokens", 512)),
                 use_cache=bool(inp.get("use_cache", True)),
+                task_class=str(inp.get("task_class") or ""),
+                fast_model=str(inp.get("fast_model") or ""),
+                reasoning_model=str(inp.get("reasoning_model") or ""),
             ),
         ),
         "harness.finops_summary": lambda inp: _ok(
@@ -383,6 +424,13 @@ def create_app(
             if capability_name == "harness.engines.catalog":
                 return {"engines": svc.catalog.list_descriptors()}
             if capability_name == "harness.rag.query":
+                if body.get("mission_id"):
+                    return mission_orch.query_mission_rag(
+                        project_id=int(body["project_id"]),
+                        mission_id=str(body["mission_id"]),
+                        query=str(body["query"]),
+                        top_k=int(body.get("top_k", 5)),
+                    )
                 return rag_svc.query(
                     project_id=int(body["project_id"]),
                     query=str(body["query"]),
@@ -399,6 +447,9 @@ def create_app(
                     temperature=float(body.get("temperature", 0.2)),
                     max_tokens=int(body.get("max_tokens", 512)),
                     use_cache=bool(body.get("use_cache", True)),
+                    task_class=str(body.get("task_class") or ""),
+                    fast_model=str(body.get("fast_model") or ""),
+                    reasoning_model=str(body.get("reasoning_model") or ""),
                 )
         except GovernanceDeniedError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc

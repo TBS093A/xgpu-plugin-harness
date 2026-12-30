@@ -24,8 +24,12 @@ def _estimate_cost_usd(prompt_tokens: int, completion_tokens: int) -> float:
     )
 
 
+_FAST_TASK_CLASSES = frozenset({"fast", "recon", "summarize", "format", "triage", "classify"})
+_REASONING_TASK_CLASSES = frozenset({"reasoning", "architect", "code", "implementer", "verify", "verifier", "repair", "judge"})
+
+
 class GovernedLlmRouter:
-    """Routes completions to Core Model Registry LLMs with HAR04 cache + FinOps cost tracking."""
+    """Routes completions to Core Model Registry LLMs with HAR04 cache, Smart Tiering & FinOps tracking."""
 
     def __init__(
         self,
@@ -34,11 +38,31 @@ class GovernedLlmRouter:
         llm: CoreLlmPort | None = None,
         cache: CacheProviderPort | None = None,
         allowed_models: tuple[str, ...] = (),
+        tier_models: dict[str, str] | None = None,
     ) -> None:
         self.store = store
         self.llm: CoreLlmPort = llm or DeterministicLocalLlmAdapter()
         self.cache: CacheProviderPort = cache or ExactContextCache()
         self.allowed_models = allowed_models
+        self.tier_models: dict[str, str] = dict(tier_models or {})
+
+    def resolve_model(
+        self,
+        *,
+        model: str,
+        task_class: str = "",
+        fast_model: str = "",
+        reasoning_model: str = "",
+    ) -> tuple[str, str]:
+        """Smart Model Tiering: pick fast vs reasoning Core LLM by task class (Scion Smart Scheduler style)."""
+        tc = (task_class or "").strip().lower()
+        if tc in _FAST_TASK_CLASSES:
+            chosen = fast_model or self.tier_models.get("fast") or model
+            return chosen, "fast"
+        if tc in _REASONING_TASK_CLASSES:
+            chosen = reasoning_model or self.tier_models.get("reasoning") or model
+            return chosen, "reasoning"
+        return model, "default"
 
     def route(
         self,
@@ -53,7 +77,17 @@ class GovernedLlmRouter:
         policy_version: str = "v1",
         use_cache: bool = True,
         allowed_models_override: tuple[str, ...] | None = None,
+        task_class: str = "",
+        fast_model: str = "",
+        reasoning_model: str = "",
     ) -> dict[str, Any]:
+        resolved_model, tier_used = self.resolve_model(
+            model=model,
+            task_class=task_class,
+            fast_model=fast_model,
+            reasoning_model=reasoning_model,
+        )
+        model = resolved_model
         if not model.strip():
             raise ValueError("Target model name is required")
         if not messages:
@@ -100,6 +134,7 @@ class GovernedLlmRouter:
         cost_usd = _estimate_cost_usd(res.prompt_tokens, res.completion_tokens)
         out = {
             "model": res.model,
+            "tier": tier_used,
             "provider": res.provider,
             "content": res.content,
             "prompt_tokens": res.prompt_tokens,

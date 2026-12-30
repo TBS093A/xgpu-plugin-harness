@@ -100,6 +100,17 @@ CREATE TABLE IF NOT EXISTS llm_usage_ledger (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ledger_project ON llm_usage_ledger(project_id);
+
+CREATE TABLE IF NOT EXISTS mission_archives (
+    mission_id TEXT PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    branch TEXT NOT NULL,
+    unified_diff TEXT NOT NULL DEFAULT '',
+    changesets_json TEXT NOT NULL DEFAULT '[]',
+    agent_memory_json TEXT NOT NULL DEFAULT '{}',
+    archived_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_archives_project ON mission_archives(project_id);
 """
 
 
@@ -369,6 +380,68 @@ class HarnessStore:
             item["tasks_completed"] = int(item.get("tasks_completed") or 0)
             result.append(item)
         return result
+
+    def save_mission_archive(
+        self,
+        *,
+        mission_id: str,
+        project_id: int,
+        branch: str,
+        unified_diff: str,
+        changesets: list[dict[str, Any]],
+        agent_memory: dict[str, Any],
+    ) -> dict[str, Any]:
+        now = _now_iso()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO mission_archives (
+                    mission_id, project_id, branch, unified_diff, changesets_json, agent_memory_json, archived_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(mission_id) DO UPDATE SET
+                    unified_diff = excluded.unified_diff,
+                    changesets_json = excluded.changesets_json,
+                    agent_memory_json = excluded.agent_memory_json,
+                    archived_at = excluded.archived_at
+                """,
+                (
+                    mission_id,
+                    project_id,
+                    branch,
+                    unified_diff,
+                    json.dumps(changesets),
+                    json.dumps(agent_memory),
+                    now,
+                ),
+            )
+            self._conn.commit()
+        return {
+            "mission_id": mission_id,
+            "project_id": project_id,
+            "branch": branch,
+            "unified_diff": unified_diff,
+            "changesets": changesets,
+            "agent_memory": agent_memory,
+            "archived_at": now,
+        }
+
+    def get_mission_archive(self, *, mission_id: str, project_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM mission_archives WHERE mission_id = ? AND project_id = ?",
+                (mission_id, project_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "mission_id": row["mission_id"],
+            "project_id": row["project_id"],
+            "branch": row["branch"],
+            "unified_diff": row["unified_diff"],
+            "changesets": json.loads(row["changesets_json"] or "[]"),
+            "agent_memory": json.loads(row["agent_memory_json"] or "{}"),
+            "archived_at": row["archived_at"],
+        }
 
     # --- LLM Hosting FinOps Ledger -------------------------------------------------------------
 
