@@ -2,7 +2,7 @@
   "schema_version": "1",
   "id": "xgpu-harness",
   "name": "XGPU Harness Plugin",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "kind": "integration",
   "core_api_range": ">=2.1.0,<3.0.0",
   "tool_namespace": "harness",
@@ -215,12 +215,32 @@
           "fast_model": {"type": "string", "title": "Fast-tier LLM (optional)", "description": "Used automatically for recon/summarize/verify tasks."},
           "reasoning_model": {"type": "string", "title": "Reasoning-tier LLM (optional)", "description": "Used automatically for architect/code/repair tasks."},
           "isolated_workspace": {"type": "boolean", "title": "Isolated per-mission RAG + Scion", "default": true},
+          "repo_url": {"type": "string", "title": "Git repository URL (optional)", "description": "Clones repo into this mission's isolated Scion worktree and auto-indexes source files into rag.db."},
+          "base_branch": {"type": "string", "title": "Base branch (optional)"},
+          "verify_command": {"type": "string", "title": "Verification command (optional)", "description": "Allowlisted verifier executed inside worktree (e.g. pytest -q, ruff check .)."},
+          "require_plan_approval": {"type": "boolean", "title": "Require plan approval before dispatch", "default": false},
           "max_parallel_agents": {"type": "integer", "title": "Max parallel agents", "default": 4},
           "max_repair_rounds": {"type": "integer", "title": "Autonomous repair rounds", "default": 1},
           "max_cost_usd": {"type": "number", "title": "Budget cap ($)", "default": 5.0},
           "target_kind": {"type": "string", "title": "Target kind", "default": "vm", "enum": ["vm", "bare-metal", "kubernetes"]},
           "seed_files": {"type": "object", "title": "Seed files JSON (path -> content)"},
           "tasks": {"type": "array", "title": "Custom agent tasks JSON (optional)"}
+        }
+      }
+    },
+    {
+      "name": "harness.approve_mission_plan",
+      "summary": "Approve an AWAITING_APPROVAL mission plan so it can be dispatched",
+      "mode": "sync",
+      "mutating": true,
+      "idempotent": true,
+      "required_scopes": ["harness:deploy"],
+      "input_schema": {
+        "type": "object",
+        "required": ["project_id", "mission_id"],
+        "properties": {
+          "project_id": {"type": "integer"},
+          "mission_id": {"type": "string"}
         }
       }
     },

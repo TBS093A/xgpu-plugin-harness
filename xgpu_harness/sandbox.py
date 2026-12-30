@@ -17,8 +17,10 @@ import difflib
 import json
 import os
 import re
+import shlex
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import threading
 from datetime import UTC, datetime
@@ -28,6 +30,22 @@ from typing import Any
 from xgpu_harness.rag_local import RagLocalSqliteAdapter
 
 _SAFE_REL_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
+_INDEXABLE_SUFFIXES = frozenset(
+    {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".md", ".txt", ".json", ".yml", ".yaml", ".toml", ".sh"}
+)
+_SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".pytest_cache"})
+_ALLOWED_VERIFY_BINS = frozenset({"pytest", "python", "python3", "ruff", "go", "npm", "node", "cargo"})
+_SANDBOX_LOCKS_GUARD = threading.Lock()
+_SANDBOX_LOCKS: dict[str, threading.RLock] = {}
+
+
+def _sandbox_lock(mission_id: str) -> threading.RLock:
+    with _SANDBOX_LOCKS_GUARD:
+        lock = _SANDBOX_LOCKS.get(mission_id)
+        if lock is None:
+            lock = threading.RLock()
+            _SANDBOX_LOCKS[mission_id] = lock
+        return lock
 
 _RAG_SCHEMA = """
 CREATE TABLE IF NOT EXISTS chunks (
@@ -123,38 +141,105 @@ class MissionSandbox:
         self.meta_path = self.scion_dir / "changesets.json"
         self.memory_path = self.scion_dir / "agent_memory.json"
 
-    def initialize(self, *, seed_files: dict[str, str] | None = None) -> dict[str, Any]:
-        self.baseline_dir.mkdir(parents=True, exist_ok=True)
-        self.worktree_dir.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.rag_db_path, timeout=5.0)
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.executescript(_RAG_SCHEMA)
-        conn.commit()
-        conn.close()
+    def initialize(
+        self,
+        *,
+        seed_files: dict[str, str] | None = None,
+        repo_url: str = "",
+        base_branch: str = "",
+    ) -> dict[str, Any]:
+        with _sandbox_lock(self.mission_id):
+            self.baseline_dir.mkdir(parents=True, exist_ok=True)
+            self.worktree_dir.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(self.rag_db_path, timeout=5.0)
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.executescript(_RAG_SCHEMA)
+            conn.commit()
+            conn.close()
 
-        if not self.meta_path.exists():
-            _atomic_write_json(
-                self.meta_path,
-                {
-                    "mission_id": self.mission_id,
-                    "branch": f"missions/{self.mission_id}",
-                    "changesets": [],
-                    "touched_by_agent": {},
-                },
-            )
-        if not self.memory_path.exists():
-            _atomic_write_json(self.memory_path, {"decisions": [], "lessons": []})
+            if not self.meta_path.exists():
+                _atomic_write_json(
+                    self.meta_path,
+                    {
+                        "mission_id": self.mission_id,
+                        "branch": f"missions/{self.mission_id}",
+                        "repo_url": repo_url.strip(),
+                        "base_branch": base_branch.strip(),
+                        "changesets": [],
+                        "touched_by_agent": {},
+                    },
+                )
+            if not self.memory_path.exists():
+                _atomic_write_json(self.memory_path, {"decisions": [], "lessons": []})
 
-        indexed = 0
-        for rel, content in (seed_files or {}).items():
-            safe = _safe_rel_path(rel)
-            for target_root in (self.baseline_dir, self.worktree_dir):
-                fp = target_root / safe
-                fp.parent.mkdir(parents=True, exist_ok=True)
-                fp.write_text(content, encoding="utf-8")
-            indexed += self.index_file(safe, content)
+            indexed = 0
+            cloned_files = 0
+            if repo_url.strip():
+                cloned_files, repo_indexed = self._clone_and_index_repo(repo_url.strip(), base_branch.strip())
+                indexed += repo_indexed
 
-        return self.status() | {"chunks_indexed": indexed}
+            for rel, content in (seed_files or {}).items():
+                safe = _safe_rel_path(rel)
+                for target_root in (self.baseline_dir, self.worktree_dir):
+                    fp = target_root / safe
+                    fp.parent.mkdir(parents=True, exist_ok=True)
+                    fp.write_text(content, encoding="utf-8")
+                indexed += self.index_file(safe, content)
+
+            return self.status() | {"chunks_indexed": indexed, "cloned_files": cloned_files}
+
+    def _clone_and_index_repo(self, repo_url: str, base_branch: str) -> tuple[int, int]:
+        """Clone a real Git repository into this mission's isolated Scion worktree and index source files."""
+        if not (
+            repo_url.startswith("https://")
+            or repo_url.startswith("http://")
+            or repo_url.startswith("file://")
+            or Path(repo_url).exists()
+        ):
+            raise ValueError(f"Unsupported repo_url scheme or missing local path: {repo_url!r}")
+        git_bin = shutil.which("git")
+        local_dir = Path(repo_url)
+        if local_dir.is_dir() and not git_bin:
+            if self.worktree_dir.exists():
+                shutil.rmtree(self.worktree_dir)
+            shutil.copytree(local_dir, self.worktree_dir, ignore=shutil.ignore_patterns(*_SKIP_DIRS))
+        else:
+            if not git_bin:
+                raise ValueError("git binary is required to clone remote repo_url")
+            cmd = [git_bin, "clone", "--depth", "1"]
+            if base_branch:
+                cmd.extend(["--branch", base_branch])
+            cmd.extend([repo_url, str(self.worktree_dir)])
+            if any(self.worktree_dir.iterdir()):
+                shutil.rmtree(self.worktree_dir)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+            if proc.returncode != 0:
+                raise ValueError(f"git clone failed (rc={proc.returncode}): {proc.stderr.strip()[:300]}")
+
+        files_count = 0
+        chunks_count = 0
+        for fp in sorted(self.worktree_dir.rglob("*")):
+            if not fp.is_file():
+                continue
+            rel_parts = fp.relative_to(self.worktree_dir).parts
+            if any(part in _SKIP_DIRS for part in rel_parts):
+                continue
+            if fp.suffix.lower() not in _INDEXABLE_SUFFIXES:
+                continue
+            if fp.stat().st_size > 262_144 or files_count >= 200:
+                continue
+            rel = "/".join(rel_parts)
+            try:
+                safe = _safe_rel_path(rel)
+                text = fp.read_text(encoding="utf-8", errors="replace")
+            except ValueError:
+                continue
+            base_fp = self.baseline_dir / safe
+            base_fp.parent.mkdir(parents=True, exist_ok=True)
+            base_fp.write_text(text, encoding="utf-8")
+            chunks_count += self.index_file(safe, text)
+            files_count += 1
+        return files_count, chunks_count
 
     def index_file(self, rel_path: str, content: str) -> int:
         """Incrementally re-index a single file in this mission's private rag.db."""
@@ -214,54 +299,89 @@ class MissionSandbox:
         lesson: str = "",
     ) -> dict[str, Any]:
         """Apply file edits inside the mission's Scion worktree, record changeset, and incrementally re-index rag.db."""
-        conflicts = self.predict_conflicts(agent_role=agent_role, candidate_paths=list(file_updates))
-        meta = json.loads(self.meta_path.read_text(encoding="utf-8"))
-        touched_map: dict[str, list[str]] = meta.setdefault("touched_by_agent", {})
+        with _sandbox_lock(self.mission_id):
+            conflicts = self.predict_conflicts(agent_role=agent_role, candidate_paths=list(file_updates))
+            meta = json.loads(self.meta_path.read_text(encoding="utf-8"))
+            touched_map: dict[str, list[str]] = meta.setdefault("touched_by_agent", {})
 
-        reindexed = 0
-        changed_paths: list[str] = []
-        for rel, content in file_updates.items():
-            safe = _safe_rel_path(rel)
-            fp = self.worktree_dir / safe
-            fp.parent.mkdir(parents=True, exist_ok=True)
-            fp.write_text(content, encoding="utf-8")
-            reindexed += self.index_file(safe, content)
-            changed_paths.append(safe)
-            agents = touched_map.setdefault(safe, [])
-            if agent_role not in agents:
-                agents.append(agent_role)
+            reindexed = 0
+            changed_paths: list[str] = []
+            for rel, content in file_updates.items():
+                safe = _safe_rel_path(rel)
+                fp = self.worktree_dir / safe
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_text(content, encoding="utf-8")
+                reindexed += self.index_file(safe, content)
+                changed_paths.append(safe)
+                agents = touched_map.setdefault(safe, [])
+                if agent_role not in agents:
+                    agents.append(agent_role)
 
-        cs_id = f"cs-{len(meta['changesets']) + 1:03d}"
-        entry = {
-            "changeset_id": cs_id,
-            "agent_role": agent_role,
-            "summary": summary,
-            "files": changed_paths,
-            "conflicts_detected": conflicts,
-            "reindexed_chunks": reindexed,
-            "created_at": datetime.now(UTC).isoformat(),
-        }
-        meta["changesets"].append(entry)
-        _atomic_write_json(self.meta_path, meta)
+            cs_id = f"cs-{len(meta['changesets']) + 1:03d}"
+            entry = {
+                "changeset_id": cs_id,
+                "agent_role": agent_role,
+                "summary": summary,
+                "files": changed_paths,
+                "conflicts_detected": conflicts,
+                "reindexed_chunks": reindexed,
+                "created_at": datetime.now(UTC).isoformat(),
+            }
+            meta["changesets"].append(entry)
+            _atomic_write_json(self.meta_path, meta)
 
-        if lesson.strip():
-            mem = json.loads(self.memory_path.read_text(encoding="utf-8"))
-            mem["lessons"].append({"agent": agent_role, "lesson": lesson.strip(), "changeset_id": cs_id})
-            _atomic_write_json(self.memory_path, mem)
-        return entry
+            if lesson.strip():
+                mem = json.loads(self.memory_path.read_text(encoding="utf-8"))
+                mem["lessons"].append({"agent": agent_role, "lesson": lesson.strip(), "changeset_id": cs_id})
+                _atomic_write_json(self.memory_path, mem)
+            return entry
 
-    def verify_worktree(self) -> dict[str, Any]:
-        """Deterministic static verification (Python AST syntax check across worktree files)."""
+    def verify_worktree(self, *, verify_command: str = "", timeout_seconds: int = 30) -> dict[str, Any]:
+        """Deterministic static verification (AST syntax) + optional real allowlisted command verifier (pytest/ruff/etc.)."""
         errors: list[str] = []
         checked = 0
         if self.worktree_dir.is_dir():
             for fp in sorted(self.worktree_dir.rglob("*.py")):
+                if any(part in _SKIP_DIRS for part in fp.relative_to(self.worktree_dir).parts):
+                    continue
                 checked += 1
                 try:
                     ast.parse(fp.read_text(encoding="utf-8"), filename=str(fp.relative_to(self.worktree_dir)))
                 except SyntaxError as exc:
                     errors.append(f"{fp.relative_to(self.worktree_dir)}:{exc.lineno}: {exc.msg}")
-        return {"passed": len(errors) == 0, "files_checked": checked, "errors": errors}
+
+        cmd_result: dict[str, Any] | None = None
+        cleaned_cmd = verify_command.strip()
+        if cleaned_cmd and self.worktree_dir.is_dir():
+            argv = shlex.split(cleaned_cmd)
+            if not argv or Path(argv[0]).name not in _ALLOWED_VERIFY_BINS:
+                raise ValueError(
+                    f"verify_command executable must be one of {sorted(_ALLOWED_VERIFY_BINS)}, got {argv[0] if argv else ''!r}"
+                )
+            proc = subprocess.run(
+                argv,
+                cwd=self.worktree_dir,
+                capture_output=True,
+                text=True,
+                timeout=max(1, min(timeout_seconds, 120)),
+                check=False,
+            )
+            cmd_result = {
+                "command": cleaned_cmd,
+                "exit_code": proc.returncode,
+                "stdout": proc.stdout[-2000:],
+                "stderr": proc.stderr[-2000:],
+            }
+            if proc.returncode != 0:
+                snippet = (proc.stderr or proc.stdout).strip().splitlines()[-3:]
+                errors.append(f"verify_command exited {proc.returncode}: {' | '.join(snippet)}")
+
+        return {
+            "passed": len(errors) == 0,
+            "files_checked": checked,
+            "errors": errors,
+            "command_result": cmd_result,
+        }
 
     def export_patch(self) -> dict[str, Any]:
         """Generate unified diff between mission Scion baseline and current worktree."""
@@ -272,7 +392,11 @@ class MissionSandbox:
             else set()
         )
         work_files = (
-            {str(p.relative_to(self.worktree_dir)) for p in self.worktree_dir.rglob("*") if p.is_file()}
+            {
+                str(p.relative_to(self.worktree_dir))
+                for p in self.worktree_dir.rglob("*")
+                if p.is_file() and not any(part in _SKIP_DIRS for part in p.relative_to(self.worktree_dir).parts)
+            }
             if self.worktree_dir.is_dir()
             else set()
         )

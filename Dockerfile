@@ -15,7 +15,9 @@ WORKDIR /app
 # installing the project only brings its dependencies.
 COPY pyproject.toml plugin.manifest.json ./
 COPY xgpu_harness ./xgpu_harness
-RUN pip install . \
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install . \
     && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin plugin
 
 USER 10001
