@@ -9,6 +9,7 @@ import uuid
 from collections import Counter
 from typing import Any
 
+from xgpu_harness.rag_local import RagLocalSqliteAdapter
 from xgpu_harness.store import HarnessStore
 
 _TOKEN_RE = re.compile(r"[a-z0-9_.-]{2,}")
@@ -44,8 +45,9 @@ class KnowledgeBaseService:
     Reused cross-module by xgpu-plugin-artex via PLG03 `harness.rag.query` (zero code duplication).
     """
 
-    def __init__(self, store: HarnessStore) -> None:
+    def __init__(self, store: HarnessStore, *, rag_local: RagLocalSqliteAdapter | None = None) -> None:
         self.store = store
+        self.rag_local = rag_local
 
     def create_kb(
         self,
@@ -115,11 +117,16 @@ class KnowledgeBaseService:
         q_tokens = _tokenize(query)
         if not q_tokens:
             raise ValueError("Query text cannot be empty")
+        limit = max(1, min(int(top_k), 25))
+        if kb_id == "rag.local":
+            hits = self.rag_local.search(query=query, top_k=limit) if self.rag_local else []
+            return {"project_id": project_id, "kb_id": "rag.local", "query": query, "hits": hits}
         if kb_id:
             self.store.get_kb(kb_id=kb_id, project_id=project_id)
         chunks = self.store.fetch_chunks(project_id=project_id, kb_id=kb_id)
+        local_hits = self.rag_local.search(query=query, top_k=limit) if (kb_id is None and self.rag_local) else []
         if not chunks:
-            return {"project_id": project_id, "kb_id": kb_id, "query": query, "hits": []}
+            return {"project_id": project_id, "kb_id": kb_id, "query": query, "hits": local_hits[:limit]}
 
         doc_tokens = [_tokenize(f"{c['title']} {c['content']}") for c in chunks]
         n_docs = len(doc_tokens)
@@ -146,7 +153,6 @@ class KnowledgeBaseService:
                 scored.append((score, chunk))
 
         scored.sort(key=lambda pair: pair[0], reverse=True)
-        limit = max(1, min(int(top_k), 25))
         hits = [
             {
                 "kb_id": c["kb_id"],
@@ -159,4 +165,6 @@ class KnowledgeBaseService:
             }
             for score, c in scored[:limit]
         ]
+        if local_hits:
+            hits = sorted(hits + local_hits, key=lambda h: h["score"], reverse=True)[:limit]
         return {"project_id": project_id, "kb_id": kb_id, "query": query, "hits": hits}

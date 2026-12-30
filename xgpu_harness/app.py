@@ -44,7 +44,9 @@ from xgpu_harness.ports import (
     UnsupportedCapabilityError,
 )
 from xgpu_harness.rag import KnowledgeBaseService
+from xgpu_harness.rag_local import RagLocalSqliteAdapter
 from xgpu_harness.router import GovernedLlmRouter
+from xgpu_harness.scion_engine import ScionRuntimeEngineAdapter
 from xgpu_harness.service import HarnessService
 from xgpu_harness.store import HarnessStore
 
@@ -67,6 +69,10 @@ def _ok(step: str, output: dict[str, Any]) -> dict[str, Any]:
 
 
 def _build_default_infra() -> InfraEnvironmentProvider:
+    core_url = (os.getenv("XGPU_CORE_URL") or "").strip()
+    core_token = (os.getenv("XGPU_CORE_TOKEN") or "").strip()
+    if core_url and core_token:
+        return HttpInfraEnvironmentProvider(core_url=core_url, core_token=core_token)
     infra_url = (os.getenv("XGPU_INFRA_URL") or "").strip()
     if infra_url:
         return HttpInfraEnvironmentProvider(
@@ -87,6 +93,7 @@ def _build_default_llm() -> CoreLlmPort:
 def build_default_service() -> HarnessService:
     catalog = EngineCatalog()
     for adapter in (
+        ScionRuntimeEngineAdapter(scion_url=(os.getenv("XGPU_SCION_URL") or "").strip()),
         OpenClawRuntimeAdapter(),
         MinimalWorkerRuntimeAdapter(),
         SubprocessRuntimeEngineAdapter(),
@@ -269,7 +276,9 @@ def create_app(
         require_delegation_secret_on_startup(delegation_secret)
     svc = service or build_default_service()
     db_store = store or HarnessStore(os.getenv("XGPU_HARNESS_DB_PATH") or ":memory:")
-    rag_svc = KnowledgeBaseService(db_store)
+    rag_local_path = (os.getenv("XGPU_RAG_LOCAL_DB") or "").strip()
+    rag_local_adapter = RagLocalSqliteAdapter(rag_local_path) if rag_local_path else None
+    rag_svc = KnowledgeBaseService(db_store, rag_local=rag_local_adapter)
     llm_router = GovernedLlmRouter(store=db_store, llm=llm or _build_default_llm(), cache=svc.cache)
     mission_orch = MissionSwarmOrchestrator(store=db_store, infra=svc.infra, router=llm_router, rag=rag_svc)
     handlers = _build_operation_handlers(svc, rag_svc, llm_router, mission_orch)
