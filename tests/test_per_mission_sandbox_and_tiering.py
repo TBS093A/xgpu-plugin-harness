@@ -51,6 +51,7 @@ def test_per_mission_isolated_rag_scion_conflict_predictor_repair_and_archive(tm
                     {
                         "role": "reviewer",
                         "task_class": "fast",
+                        "depends_on": [1],
                         "prompt": "Check pick_next_gpu_job for edge cases",
                         "file_updates": {
                             "scheduler/queue.py": "def pick_next_gpu_job(jobs):\n    # reviewed\n    return sorted(jobs)[0] if jobs else None\n"
