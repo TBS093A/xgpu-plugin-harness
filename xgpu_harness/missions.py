@@ -57,7 +57,7 @@ class MissionSwarmOrchestrator:
             raise ValueError("Mission title and objective are required")
         if not model.strip():
             raise ValueError("Core Model Registry model identifier is required")
-        if kb_id:
+        if kb_id and kb_id != "rag.local":
             self.store.get_kb(kb_id=kb_id, project_id=project_id)
 
         mission_id = f"msn-{uuid.uuid4().hex[:10]}"
