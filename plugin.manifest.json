@@ -2,7 +2,7 @@
   "schema_version": "1",
   "id": "xgpu-harness",
   "name": "XGPU Harness Plugin",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "kind": "integration",
   "core_api_range": ">=2.1.0,<3.0.0",
   "tool_namespace": "harness",

@@ -124,26 +124,47 @@ class HttpCoreLlmAdapter:
 
 
 class HttpInfraEnvironmentProvider:
-    """Production InfraEnvironmentProvider calling xgpu-infra strictly via PLG03 `infra.inventory.read`."""
+    """Production InfraEnvironmentProvider calling xgpu-infra strictly via PLG03 `infra.inventory.read`.
 
-    def __init__(self, *, infra_url: str, delegation_token: str = "", timeout: float = 15.0) -> None:
+    Supports both Core's sanctioned PLG03 proxy (`POST {core_url}/plugins/xgpu-infra/capabilities/infra.inventory.read`)
+    and direct plugin URL (`infra_url`) for isolated tests.
+    """
+
+    def __init__(
+        self,
+        *,
+        infra_url: str = "",
+        delegation_token: str = "",
+        core_url: str = "",
+        core_token: str = "",
+        timeout: float = 15.0,
+    ) -> None:
         self.infra_url = infra_url.rstrip("/")
         self.delegation_token = delegation_token
+        self.core_url = core_url.rstrip("/")
+        self.core_token = core_token.strip()
         self.timeout = timeout
 
     def _fetch_inventory(self, *, project_id: int) -> dict[str, Any]:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
-        if self.delegation_token:
-            headers["Authorization"] = f"Bearer {self.delegation_token}"
-        req = urllib.request.Request(
-            f"{self.infra_url}/capabilities/infra.inventory.read",
-            data=json.dumps({"project_id": project_id}).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
+        if self.core_url and self.core_token:
+            url = f"{self.core_url}/plugins/xgpu-infra/capabilities/infra.inventory.read"
+            headers["Authorization"] = f"Bearer {self.core_token}"
+            body: dict[str, Any] = {
+                "project_id": project_id,
+                "caller_plugin_id": "xgpu-harness",
+                "payload": {"project_id": project_id},
+            }
+        else:
+            url = f"{self.infra_url}/capabilities/infra.inventory.read"
+            if self.delegation_token:
+                headers["Authorization"] = f"Bearer {self.delegation_token}"
+            body = {"project_id": project_id}
+        req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                data = json.loads(resp.read().decode("utf-8"))
+                return data.get("output") if isinstance(data, dict) and "output" in data else data
         except (urllib.error.URLError, urllib.error.HTTPError) as exc:
             raise InfraTargetNotFoundError(f"xgpu-infra inventory lookup failed: {exc}") from exc
 
@@ -155,6 +176,7 @@ class HttpInfraEnvironmentProvider:
             for m in machines
             if (not site or m.get("site") == site or m.get("site_name") == site)
             and m.get("consumer") in (consumer, None, "")
+            and (m.get("online", True) is not False)
             and str(m.get("status", "ONLINE")).upper() not in ("OFFLINE", "RETIRED", "DESTROYED")
         ]
         return hosts
