@@ -64,6 +64,24 @@ def test_rag_local_sqlite_adapter_and_kb_query_integration(tmp_path: Path):
     # Default kb_id=None merges rag.local hits automatically
     merged = kb.query(project_id=1, query="llama-cpp CUDA", top_k=3)
     assert len(merged["hits"]) == 1
+
+    # Virtual kb_id="rag.local" is accepted in Mission creation without requiring a DB row
+    from xgpu_harness.missions import MissionSwarmOrchestrator
+    from xgpu_harness.ports import InMemoryInfraProvider
+    from xgpu_harness.router import GovernedLlmRouter
+
+    infra = InMemoryInfraProvider()
+    infra.register_target(project_id=1, site="lab", target_kind="vm")
+    orch = MissionSwarmOrchestrator(store=store, infra=infra, router=GovernedLlmRouter(store=store), rag=kb)
+    msn = orch.create_mission(
+        project_id=1,
+        title="Code Audit",
+        objective="Check optimizer",
+        model="qwen2.5-1.5b-gguf",
+        target_site="lab",
+        kb_id="rag.local",
+    )
+    assert msn["kb_id"] == "rag.local"
     store.close()
 
 
