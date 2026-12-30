@@ -192,9 +192,17 @@ def _build_operation_handlers(
                 fast_model=str(inp.get("fast_model") or ""),
                 reasoning_model=str(inp.get("reasoning_model") or ""),
                 seed_files=dict(inp.get("seed_files") or {}) or None,
+                repo_url=str(inp.get("repo_url") or ""),
+                base_branch=str(inp.get("base_branch") or ""),
+                verify_command=str(inp.get("verify_command") or ""),
                 max_repair_rounds=int(inp.get("max_repair_rounds", 1)),
                 isolated_workspace=bool(inp.get("isolated_workspace", True)),
+                require_plan_approval=bool(inp.get("require_plan_approval", False)),
             ),
+        ),
+        "harness.approve_mission_plan": lambda inp: _ok(
+            "approve_mission_plan",
+            missions.approve_mission_plan(project_id=int(inp["project_id"]), mission_id=str(inp["mission_id"])),
         ),
         "harness.dispatch_mission": lambda inp: _ok(
             "dispatch_mission",

@@ -381,6 +381,36 @@ class HarnessStore:
             result.append(item)
         return result
 
+    def claim_mission_for_dispatch(self, *, mission_id: str, project_id: int) -> bool:
+        """Atomically transition PLANNED/PAUSED -> RUNNING so at most one executor claims a mission."""
+        now = _now_iso()
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                UPDATE missions
+                SET status = 'RUNNING', updated_at = ?
+                WHERE mission_id = ? AND project_id = ? AND status IN ('PLANNED', 'PAUSED')
+                """,
+                (now, mission_id, project_id),
+            )
+            self._conn.commit()
+            return cur.rowcount == 1
+
+    def approve_mission_plan(self, *, mission_id: str, project_id: int) -> bool:
+        """Atomically transition AWAITING_APPROVAL -> PLANNED after operator review."""
+        now = _now_iso()
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                UPDATE missions
+                SET status = 'PLANNED', updated_at = ?
+                WHERE mission_id = ? AND project_id = ? AND status = 'AWAITING_APPROVAL'
+                """,
+                (now, mission_id, project_id),
+            )
+            self._conn.commit()
+            return cur.rowcount == 1
+
     def save_mission_archive(
         self,
         *,
